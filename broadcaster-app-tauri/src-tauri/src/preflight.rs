@@ -75,6 +75,13 @@ async fn check_site(label: &str, target: String, live: Option<comments::SourceSt
 
 #[tauri::command]
 pub async fn preflight_check(app: AppHandle) -> Vec<CheckItem> {
+    // 各サイトの確認をまとめて待つので、中身がとても大きい。そのままだと、Tauriがコマンドを
+    // 受け取ったメインスレッドのスタックにまるごと置かれて溢れる(ツイキャスを足した時に落ちた)。
+    // ヒープに置いてから待つ
+    Box::pin(run_checks(app)).await
+}
+
+async fn run_checks(app: AppHandle) -> Vec<CheckItem> {
     let engine = app.state::<Arc<CommentEngine>>().inner().clone();
     let s = engine.settings();
     let status = engine.status();
