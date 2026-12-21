@@ -293,9 +293,38 @@ fn sync_stage_size(app: &tauri::AppHandle, win: &tauri::WebviewWindow) {
 /// デスクトップに出すレス一覧の窓のラベル(OBSの画面キャプチャで配信する人向け)
 pub(crate) const DESKTOP_LIST_LABEL: &str = "dlist";
 
+/// 「ウィンドウにする」のコメント一覧を、上の帯の「ー」で小さな札だけにしている間はtrue。
+/// この窓はタスクバーにボタンが無いので、Windowsの最小化だと戻せなくなる。代わりに窓を札の
+/// 大きさまで縮め、札を押すと元の大きさに戻す(起動し直すと元の大きさから)
+pub(crate) static LIST_COLLAPSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn list_collapsed() -> bool {
+    LIST_COLLAPSED.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// たたんだ時の札の大きさ(画面の中の大きさ。comments.htmlの#mini と合わせる)
+const LIST_MINI_SIZE: (f64, f64) = (168.0, 30.0);
+
+/// デスクトップ字幕ウィンドウ(コメント機能)の位置・サイズ。コメント一覧をたたんでいる間は
+/// 左上を同じ場所にしたまま、札の大きさにする
+fn subtitle_target_geometry(app: &tauri::AppHandle, list: bool) -> (PhysicalPosition<i32>, PhysicalSize<u32>) {
+    let (pos, size) = subtitle_full_geometry(app, list);
+    if !(list && list_collapsed()) {
+        return (pos, size);
+    }
+    let scale = app
+        .get_webview_window(DESKTOP_LIST_LABEL)
+        .and_then(|w| w.scale_factor().ok())
+        .filter(|s| *s > 0.0)
+        .unwrap_or(1.0);
+    let w = ((LIST_MINI_SIZE.0 * scale).round() as u32).min(size.width.max(1));
+    let h = ((LIST_MINI_SIZE.1 * scale).round() as u32).min(size.height.max(1));
+    (pos, PhysicalSize::new(w, h))
+}
+
 /// デスクトップ字幕ウィンドウ(コメント機能)の本来の位置・サイズ。
 /// list: trueならデスクトップのレス一覧の窓。
-fn subtitle_target_geometry(app: &tauri::AppHandle, list: bool) -> (PhysicalPosition<i32>, PhysicalSize<u32>) {
+pub(crate) fn subtitle_full_geometry(app: &tauri::AppHandle, list: bool) -> (PhysicalPosition<i32>, PhysicalSize<u32>) {
     let s = app.state::<Arc<comments::CommentEngine>>().settings();
     let (rect, x, y, w, h) = if list {
         (s.desktop_list_rect, s.desktop_list_x, s.desktop_list_y, s.desktop_list_width, s.desktop_list_height)
@@ -411,6 +440,11 @@ fn sync_desktop_window(app: &tauri::AppHandle, list: bool) {
             let interactive = list && engine.settings().desktop_list_interactive;
             let _ = win.set_ignore_cursor_events(!adjusting && !interactive);
             if list {
+                // 「ウィンドウにする」をOFFにした・位置の調整を始めた時は、たたんだのを元に戻す
+                if (!interactive || adjusting) && list_collapsed() {
+                    LIST_COLLAPSED.store(false, std::sync::atomic::Ordering::SeqCst);
+                    let _ = win.emit("dlist:collapsed", false);
+                }
                 let _ = win.emit("dlist:interactive", interactive);
             }
             let _ = win.set_always_on_top(engine.settings().desktop_topmost || adjusting);
@@ -1574,6 +1608,7 @@ pub fn run() {
             comments::comments_replay_res,
             comments::comments_add_setting_line,
             comments::comments_list_interactive,
+            comments::comments_list_collapse,
             comments::comments_clear_list,
             comments::comments_desktop_moved,
             comments::comments_read_from,

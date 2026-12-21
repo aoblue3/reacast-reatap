@@ -3278,6 +3278,24 @@ pub fn comments_list_interactive(engine: Engine) -> bool {
     engine.settings().desktop_list_interactive
 }
 
+/// 「ウィンドウにする」のコメント一覧を、小さな札だけにする(on)/元の大きさに戻す。
+/// on: Noneなら今の状態を返すだけ
+#[tauri::command(async)]
+pub fn comments_list_collapse(app: AppHandle, engine: Engine, on: Option<bool>) -> bool {
+    let Some(on) = on else { return crate::list_collapsed() };
+    // 位置の調整中・「ウィンドウにする」がOFFの時はたたまない(札を押せなくなるので)
+    let on = on && engine.settings().desktop_list_interactive && !engine.adjusting(true);
+    crate::LIST_COLLAPSED.store(on, std::sync::atomic::Ordering::SeqCst);
+    // 札を動かした直後でも、すぐに札/元の大きさにする(「動かしている最中」のままだと大きさを
+    // 変えずに残してしまい、札の大きさのまま元に戻らなかった)
+    crate::LIST_MOVED_AT_MS.store(0, std::sync::atomic::Ordering::SeqCst);
+    crate::sync_subtitle_window(&app);
+    if let Some(win) = app.get_webview_window(crate::DESKTOP_LIST_LABEL) {
+        let _ = win.emit("dlist:collapsed", on);
+    }
+    on
+}
+
 /// 「スレッドのレス」タブの右クリック「ここから読み始める」
 #[tauri::command]
 pub fn comments_read_from(engine: Engine, no: u32) -> Result<usize, String> {
@@ -3554,8 +3572,15 @@ pub fn comments_desktop_moved(app: AppHandle, engine: Engine, store: tauri::Stat
         return Ok(());
     }
     let Some(win) = app.get_webview_window(crate::DESKTOP_LIST_LABEL) else { return Ok(()) };
-    let (Ok(pos), Ok(size)) = (win.outer_position(), win.outer_size()) else { return Ok(()) };
+    let (Ok(pos), Ok(mut size)) = (win.outer_position(), win.outer_size()) else { return Ok(()) };
     let mut s = engine.settings();
+    // たたんで札だけの時は、場所だけ覚える(大きさは元のまま)。札を戻している途中などで
+    // 札くらいの大きさが来た時も、大きさは覚えない(小さいまま戻らなくなるので)
+    let full = crate::subtitle_full_geometry(&app, true).1;
+    let tiny = size.width < full.width.min(260) && size.height < 60;
+    if crate::list_collapsed() || tiny {
+        size = full;
+    }
     let rect = Some(DesktopRect { x: pos.x, y: pos.y, width: size.width, height: size.height });
     if s.desktop_list_rect == rect {
         return Ok(());

@@ -157,12 +157,22 @@
   #reading .btns { display: flex; justify-content: flex-end; gap: 6px; margin-top: 8px; }
   #reading button { padding: 4px 14px; border: none; border-radius: 4px; background: #3b6df0; color: #fff; font: inherit; cursor: pointer; }
   #reading button.sub { background: #3a3d47; }
+  /* 帯の「ー」でたたんだ時は、一覧を隠して左上の小さな札だけにする(窓も札の大きさまで縮む。
+     大きさはlib.rsのLIST_MINI_SIZEと合わせる) */
+  #mini { display: none; position: fixed; left: 0; top: 0; z-index: 7; width: 168px; height: 30px; box-sizing: border-box; align-items: stretch; border: 1px solid rgba(255, 255, 255, 0.3); border-radius: 6px; overflow: hidden; background: rgba(20, 22, 30, 0.9); color: #fff; font-family: 'Yu Gothic UI', 'ReaCast Emoji', sans-serif; font-size: 13px; text-shadow: none; user-select: none; }
+  #mini .grab { display: flex; align-items: center; padding: 0 6px; cursor: move; opacity: 0.7; }
+  #mini button { flex: 1; min-width: 0; padding: 0 6px; border: none; border-left: 1px solid rgba(255, 255, 255, 0.2); background: none; color: inherit; font: inherit; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+  #mini button:hover { background: #3b6df0; }
+  body.collapsed #mini { display: flex; }
+  body.collapsed #aud, body.collapsed #list, body.collapsed #bar, body.collapsed #igrip, body.collapsed #more { display: none !important; }
+  body.collapsed:hover::after { display: none; }
 </style>
 </head>
 <body>
   <div id="aud" class="aud empty"></div>
   <div id="list"></div>
-  <div id="bar"><span class="grab" title="ドラッグで移動">⠿ ドラッグで移動</span><button id="barOlder" title="古いコメントへ(キーボードの↑↓・PageUp・PageDownでも動かせます)">古い方へ</button><button id="barNewer" title="新しいコメントへ">新しい方へ</button><button id="barLatest" title="一番新しいコメントへ(Endキー)">最新</button></div>
+  <div id="bar"><span class="grab" title="ドラッグで移動">⠿ ドラッグで移動</span><button id="barOlder" title="古いコメントへ(キーボードの↑↓・PageUp・PageDownでも動かせます)">古い方へ</button><button id="barNewer" title="新しいコメントへ">新しい方へ</button><button id="barLatest" title="一番新しいコメントへ(Endキー)">最新</button><button id="barMini" title="小さな札だけにする(札を押すと元の大きさに戻ります)">ー</button></div>
+  <div id="mini"><span class="grab" title="ドラッグで移動">⠿</span><button id="miniOpen" title="コメント一覧を元の大きさに戻す">コメント一覧 <span id="miniCount"></span></button></div>
   <div id="igrip" title="ドラッグで大きさを変える"></div>
   <div id="more"></div>
   <div id="menu"></div>
@@ -427,6 +437,8 @@
     const HISTORY_MAX = 500;
     // ホイールで遡っている時の、隠れている新しいコメントの数(0なら最新を表示中)
     let offset = 0;
+    // 帯の「ー」でたたんでいる間に来たコメントの数(札に出す)
+    let newWhileCollapsed = 0;
 
     function render() {
       applyListStyle();
@@ -454,6 +466,10 @@
     function add(res) {
       items.push(res);
       if (items.length > HISTORY_MAX) items = items.slice(-HISTORY_MAX);
+      if (document.body.classList.contains('collapsed') && res && !res.system) {
+        newWhileCollapsed++;
+        document.getElementById('miniCount').textContent = `(+${newWhileCollapsed})`;
+      }
       // 過去のコメントを見ている間は、表示を動かさない(新しいコメントの数だけ数える)
       if (offset > 0) {
         offset++;
@@ -784,6 +800,40 @@
         tauri.core.invoke('comments_desktop_moved', { save: false }).catch(() => {});
         win.startDragging();
       });
+      let moveSaveTimer = null;
+      let lastMoved = 0;
+      // 帯・角を掴んだ後の動きだけを保存する(ReaCastが窓を置き直した時は保存しない)
+      let userMoveUntil = 0;
+      // 帯の「ー」で札だけにする/札を押して元に戻す
+      const setCollapsed = (on) => {
+        // 札にする・戻す時の窓の大きさの変化は、マウスで動かしたのではないので保存しない
+        userMoveUntil = 0;
+        clearTimeout(moveSaveTimer);
+        document.body.classList.toggle('collapsed', !!on);
+        if (on) {
+          closeMenu();
+          newWhileCollapsed = 0;
+          document.getElementById('miniCount').textContent = '';
+        }
+      };
+      document.getElementById('barMini').addEventListener('click', () => {
+        userMoveUntil = 0;
+        clearTimeout(moveSaveTimer);
+        tauri.core.invoke('comments_list_collapse', { on: true }).then(setCollapsed).catch(() => {});
+      });
+      document.getElementById('miniOpen').addEventListener('click', () => {
+        userMoveUntil = 0;
+        clearTimeout(moveSaveTimer);
+        tauri.core.invoke('comments_list_collapse', { on: false }).then(setCollapsed).catch(() => {});
+      });
+      document.querySelector('#mini .grab').addEventListener('mousedown', (e) => {
+        if (e.button !== 0) return;
+        userMoveUntil = Date.now() + 15000;
+        tauri.core.invoke('comments_desktop_moved', { save: false }).catch(() => {});
+        win.startDragging();
+      });
+      tauri.event.listen('dlist:collapsed', (e) => setCollapsed(e.payload));
+      tauri.core.invoke('comments_list_collapse', {}).then(setCollapsed).catch(() => {});
       document.getElementById('igrip').addEventListener('mousedown', (e) => {
         if (e.button !== 0) return;
         e.stopPropagation();
@@ -791,10 +841,6 @@
         tauri.core.invoke('comments_desktop_moved', { save: false }).catch(() => {});
         win.startResizeDragging('SouthEast');
       });
-      let moveSaveTimer = null;
-      let lastMoved = 0;
-      // 帯・角を掴んだ後の動きだけを保存する(ReaCastが窓を置き直した時は保存しない)
-      let userMoveUntil = 0;
       const onMoved = () => {
         const now = Date.now();
         if (!interactive || adjusting || now > userMoveUntil) return;
