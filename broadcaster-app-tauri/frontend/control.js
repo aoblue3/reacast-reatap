@@ -61,7 +61,7 @@ showSetupBox.addEventListener('change', () => {
 let alreadyConfigured = false;
 invoke('comments_get_settings')
   .then((s) => {
-    alreadyConfigured = !!(s && (s.threadUrl || s.subThreadUrl || s.youtubeTarget || s.twitchChannel || s.niconicoTarget));
+    alreadyConfigured = !!(s && (s.threadUrl || s.subThreadUrl || s.youtubeTarget || s.twitchChannel || s.niconicoTarget || s.twitcastingTarget));
     renderSetupCard();
   })
   .catch(() => {});
@@ -250,7 +250,7 @@ async function showWhatsNew() {
       invoke('get_changelog'),
       invoke('comments_get_settings').catch(() => null),
     ]);
-    const used = storeGet('reacast.setupDone') === '1' || !!(s && (s.threadUrl || s.subThreadUrl || s.youtubeTarget || s.twitchChannel || s.niconicoTarget));
+    const used = storeGet('reacast.setupDone') === '1' || !!(s && (s.threadUrl || s.subThreadUrl || s.youtubeTarget || s.twitchChannel || s.niconicoTarget || s.twitcastingTarget));
     window.WhatsNew.maybeShow('ReaCast', version, changelog, !used);
   } catch (err) {
     console.error('新しくなったことの表示に失敗しました', err);

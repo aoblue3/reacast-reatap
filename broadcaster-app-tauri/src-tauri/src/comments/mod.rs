@@ -15,6 +15,7 @@ pub mod hotkeys;
 pub mod jpnkn_fast;
 pub mod source;
 pub mod niconico;
+pub mod twitcasting;
 pub mod twitch;
 pub mod youtube;
 pub mod text;
@@ -78,6 +79,7 @@ pub struct CommentSettings {
     pub use_youtube: bool,
     pub use_twitch: bool,
     pub use_niconico: bool,
+    pub use_twitcasting: bool,
     /// 「NGワード・荒らし対策」タブを使う(OFFならNGワード・読まない人・荒らし対策を全部使わない。読み方は使う)
     pub ng_enabled: bool,
     /// 「視聴者数・コメント数」タブを使う(OFFなら視聴者数を読みに行かない)
@@ -117,6 +119,7 @@ pub struct CommentSettings {
     pub icon_folder_youtube: String,
     pub icon_folder_twitch: String,
     pub icon_folder_niconico: String,
+    pub icon_folder_twitcasting: String,
     // ---- 配信サイトのコメント(空欄なら取得しない) ----
     /// YouTubeの配信URL・動画ID・チャンネルURL・@ハンドル
     pub youtube_target: String,
@@ -124,6 +127,8 @@ pub struct CommentSettings {
     pub twitch_channel: String,
     /// ニコ生の番組URL(lv…)・ユーザーページのURL・ユーザーID(niconico.rs)
     pub niconico_target: String,
+    /// ツイキャスのURL・ユーザーID(twitcasting.rs)
+    pub twitcasting_target: String,
     /// 視聴者数を読む、このPCのPeerCastのポート(audience.rs)
     pub peercast_port: u16,
     // ---- 次スレの自動作成 ----
@@ -181,6 +186,7 @@ pub struct CommentSettings {
     pub tts_speaker_youtube: String,
     pub tts_speaker_twitch: String,
     pub tts_speaker_niconico: String,
+    pub tts_speaker_twitcasting: String,
     /// 読み上げソフトごとの調整(無いソフトは下のtts_speed等を使う)
     pub tts_engine_params: std::collections::BTreeMap<String, TtsParams>,
     /// 話速・音高・抑揚・音量・開始無音(秒)・終了無音(秒)・間の長さ(v1.5.13までの共通の調整)
@@ -503,6 +509,7 @@ impl Default for CommentSettings {
             use_youtube: true,
             use_twitch: true,
             use_niconico: true,
+            use_twitcasting: true,
             ng_enabled: true,
             audience_enabled: true,
             desktop_use: true,
@@ -525,9 +532,11 @@ impl Default for CommentSettings {
             icon_folder_youtube: String::new(),
             icon_folder_twitch: String::new(),
             icon_folder_niconico: String::new(),
+            icon_folder_twitcasting: String::new(),
             youtube_target: String::new(),
             twitch_channel: String::new(),
             niconico_target: String::new(),
+            twitcasting_target: String::new(),
             peercast_port: 7144,
             auto_create_thread: false,
             create_thread_count: 975,
@@ -559,6 +568,7 @@ impl Default for CommentSettings {
             tts_speaker_youtube: String::new(),
             tts_speaker_twitch: String::new(),
             tts_speaker_niconico: String::new(),
+            tts_speaker_twitcasting: String::new(),
             tts_engine_params: Default::default(),
             tts_speed: 1.0,
             tts_pitch: 0.0,
@@ -684,7 +694,7 @@ pub struct CommentStatus {
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SourceStatus {
-    /// "youtube" | "twitch" | "niconico"
+    /// "youtube" | "twitch" | "niconico" | "twitcasting"
     pub id: String,
     pub label: String,
     /// "ok"(取得中) | "wait"(配信待ち・再接続中) | "error"
@@ -722,7 +732,7 @@ struct Post {
     system: bool,
     /// コメント一覧に出すアイコン画像のURL(obs_bridgeが配信する)
     icon: Option<String>,
-    /// 取得元: "bbs" | "youtube" | "twitch" | "niconico" | "system"
+    /// 取得元: "bbs" | "youtube" | "twitch" | "niconico" | "twitcasting" | "system"
     source: &'static str,
     /// 掲示板の種類(コメント一覧で分ける用): "jpnkn" | "shitaraba" | "bbs"(そのほか)。掲示板以外は""
     board: &'static str,
@@ -1055,6 +1065,7 @@ impl CommentEngine {
             ("youtube", settings.icon_folder_youtube.clone()),
             ("twitch", settings.icon_folder_twitch.clone()),
             ("niconico", settings.icon_folder_niconico.clone()),
+            ("twitcasting", settings.icon_folder_twitcasting.clone()),
         ];
         // VOICEVOX等を使う設定なら、起動していなければ裏で起動しておく(ReaCastの起動時も通る)
         crate::tts::launch_in_background(&settings);
@@ -1170,8 +1181,13 @@ impl CommentEngine {
         } else {
             Some(niconico::parse_target(&settings.niconico_target)?)
         };
-        if bbs.is_none() && sub_bbs.is_none() && youtube.is_none() && twitch.is_none() && niconico.is_none() {
-            return Err("掲示板のURL、YouTube、Twitch、ニコ生のどれかを指定してください(「かんたん設定」で使うものにチェックが入っているかも確かめてください)".into());
+        let twitcasting = if !settings.use_twitcasting || settings.twitcasting_target.trim().is_empty() {
+            None
+        } else {
+            Some(twitcasting::parse_target(&settings.twitcasting_target)?)
+        };
+        if bbs.is_none() && sub_bbs.is_none() && youtube.is_none() && twitch.is_none() && niconico.is_none() && twitcasting.is_none() {
+            return Err("掲示板のURL、YouTube、Twitch、ニコ生、ツイキャスのどれかを指定してください(「かんたん設定」で使うものにチェックが入っているかも確かめてください)".into());
         }
         let mut sources = Vec::new();
         if let Some((board, _)) = &sub_bbs {
@@ -1186,6 +1202,9 @@ impl CommentEngine {
         if niconico.is_some() {
             sources.push(SourceStatus { id: "niconico".into(), label: "ニコ生".into(), state: "wait".into(), message: "接続中…".into() });
         }
+        if twitcasting.is_some() {
+            sources.push(SourceStatus { id: "twitcasting".into(), label: "ツイキャス".into(), state: "wait".into(), message: "接続中…".into() });
+        }
         let run_id = {
             let mut st = self.state.lock().unwrap();
             st.run_id += 1;
@@ -1199,6 +1218,7 @@ impl CommentEngine {
                 (youtube.is_some(), "youtube"),
                 (twitch.is_some(), "twitch"),
                 (niconico.is_some(), "niconico"),
+                (twitcasting.is_some(), "twitcasting"),
                 (bbs.is_some() || sub_bbs.is_some(), "peercast"),
             ] {
                 if used {
@@ -1214,11 +1234,12 @@ impl CommentEngine {
             st.run_id
         };
         log::info!(
-            "コメント取得を開始: 掲示板={} YouTube={} Twitch={} ニコ生={}",
+            "コメント取得を開始: 掲示板={} YouTube={} Twitch={} ニコ生={} ツイキャス={}",
             url.trim(),
             settings.youtube_target.trim(),
             settings.twitch_channel.trim(),
-            settings.niconico_target.trim()
+            settings.niconico_target.trim(),
+            settings.twitcasting_target.trim()
         );
         self.emit_status();
         self.emit_thread_reset();
@@ -1255,6 +1276,10 @@ impl CommentEngine {
         if let Some(watch_url) = niconico {
             let me = self.clone();
             tauri::async_runtime::spawn(async move { me.run_niconico(run_id, watch_url).await });
+        }
+        if let Some(user) = twitcasting {
+            let me = self.clone();
+            tauri::async_runtime::spawn(async move { me.run_twitcasting(run_id, user).await });
         }
         Ok(())
     }
@@ -1561,12 +1586,17 @@ impl CommentEngine {
 
     /// ニコ生の視聴者数(コメントと一緒に届く)
     fn set_niconico_viewers(&self, run_id: u64, viewers: Option<u64>) {
+        self.set_site_viewers(run_id, "niconico", viewers);
+    }
+
+    /// 取得元ごとの視聴者数を入れる(変わった時だけ知らせる)
+    fn set_site_viewers(&self, run_id: u64, id: &str, viewers: Option<u64>) {
         let changed = {
             let mut st = self.state.lock().unwrap();
             if st.run_id != run_id {
                 return;
             }
-            match st.audience.get_mut("niconico") {
+            match st.audience.get_mut(id) {
                 Some(s) if s.viewers != viewers => {
                     s.viewers = viewers;
                     true
@@ -1686,6 +1716,143 @@ impl CommentEngine {
             self.set_niconico_viewers(run_id, None);
             self.update_source(run_id, "niconico", "wait", "放送が終了しました。次の放送を待っています");
             if !self.sleep_while_current(run_id, Duration::from_secs(30)).await {
+                return;
+            }
+        }
+    }
+
+    /// ツイキャスのコメントを読む(twitcasting.rs)。配信していない間は30秒ごとに確かめ、
+    /// 配信が終わったら次の配信を待つ。視聴者数も30秒ごとに読む
+    async fn run_twitcasting(self: Arc<Self>, run_id: u64, user: String) {
+        use futures_util::StreamExt;
+        use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Message};
+        let client = twitcasting::client();
+        let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+        while self.is_current(run_id) {
+            let movie = match twitcasting::fetch_live(&client, &user).await {
+                Ok(Some(m)) => m,
+                other => {
+                    self.set_site_viewers(run_id, "twitcasting", None);
+                    match other {
+                        Err(e) => self.update_source(run_id, "twitcasting", "error", e),
+                        _ => self.update_source(run_id, "twitcasting", "wait", "配信が始まるのを待っています"),
+                    }
+                    if !self.sleep_while_current(run_id, Duration::from_secs(30)).await {
+                        return;
+                    }
+                    continue;
+                }
+            };
+            let ws_url = match twitcasting::fetch_socket_url(&client, movie).await {
+                Ok(u) => u,
+                Err(e) => {
+                    self.update_source(run_id, "twitcasting", "error", e);
+                    if !self.sleep_while_current(run_id, Duration::from_secs(15)).await {
+                        return;
+                    }
+                    continue;
+                }
+            };
+            let mut req = match ws_url.as_str().into_client_request() {
+                Ok(r) => r,
+                Err(e) => {
+                    self.update_source(run_id, "twitcasting", "error", format!("ツイキャスへの接続に失敗しました: {e}"));
+                    if !self.sleep_while_current(run_id, Duration::from_secs(15)).await {
+                        return;
+                    }
+                    continue;
+                }
+            };
+            req.headers_mut().insert("User-Agent", twitcasting::UA.parse().unwrap());
+            req.headers_mut().insert("Origin", "https://twitcasting.tv".parse().unwrap());
+            let mut ws = match tokio::time::timeout(Duration::from_secs(15), tokio_tungstenite::connect_async(req)).await {
+                Ok(Ok((ws, _))) => ws,
+                other => {
+                    let msg = match other {
+                        Ok(Err(e)) => format!("ツイキャスへの接続に失敗しました: {e}"),
+                        _ => "ツイキャスへの接続に時間がかかりすぎました".to_string(),
+                    };
+                    self.update_source(run_id, "twitcasting", "error", msg);
+                    if !self.sleep_while_current(run_id, Duration::from_secs(15)).await {
+                        return;
+                    }
+                    continue;
+                }
+            };
+            self.update_source(run_id, "twitcasting", "ok", format!("取得中({user} / {movie})"));
+            // 開始より前に書かれたコメントは出さない
+            let start_at = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis() as i64)
+                .unwrap_or(0)
+                - 2000;
+            // 視聴者数と「配信が続いているか」は30秒ごとに確かめる(つないだらすぐ1回読む)
+            let mut next_check = tokio::time::Instant::now();
+            let mut ended = false;
+            loop {
+                if !self.is_current(run_id) {
+                    let _ = ws.close(None).await;
+                    return;
+                }
+                if tokio::time::Instant::now() >= next_check {
+                    next_check = tokio::time::Instant::now() + Duration::from_secs(30);
+                    let viewers = twitcasting::fetch_viewers(&client, &user).await;
+                    self.set_site_viewers(run_id, "twitcasting", viewers);
+                    // 配信が終わった・次の配信に変わった(読み込みに失敗した時は、そのまま続ける)
+                    if let Ok(now) = twitcasting::fetch_live(&client, &user).await {
+                        if now != Some(movie) {
+                            ended = true;
+                            break;
+                        }
+                    }
+                }
+                let msg = match tokio::time::timeout(Duration::from_secs(1), ws.next()).await {
+                    Err(_) => continue,
+                    Ok(None) | Ok(Some(Err(_))) => break,
+                    Ok(Some(Ok(m))) => m,
+                };
+                let text = match msg {
+                    Message::Text(t) => t,
+                    Message::Binary(b) => String::from_utf8_lossy(&b).to_string(),
+                    Message::Close(_) => break,
+                    _ => continue,
+                };
+                if seen.len() > 5000 {
+                    seen.clear();
+                }
+                let mut posts = Vec::new();
+                for ev in twitcasting::parse_events(&text) {
+                    match ev {
+                        twitcasting::Event::Comment(c) => {
+                            if (c.at > 0 && c.at < start_at) || (!c.id.is_empty() && !seen.insert(c.id.clone())) {
+                                continue;
+                            }
+                            posts.push(Post::chat("twitcasting", c.name, c.message, self.pick_icon("twitcasting"), c.avatar));
+                        }
+                        twitcasting::Event::Gift { id, name, item, message, avatar } => {
+                            if !id.is_empty() && !seen.insert(format!("gift:{id}")) {
+                                continue;
+                            }
+                            let label = if item.is_empty() { "ギフト".to_string() } else { format!("ギフト {item}") };
+                            let body = if message.is_empty() { label.clone() } else { format!("{label} {message}") };
+                            let mut post = Post::chat("twitcasting", name, body, self.pick_icon("twitcasting"), avatar);
+                            post.paid = Some(Paid { kind: "gift", amount: label, color: "#ffb300".into(), message });
+                            posts.push(post);
+                        }
+                    }
+                }
+                if !posts.is_empty() {
+                    self.enqueue(run_id, posts);
+                }
+            }
+            let _ = ws.close(None).await;
+            self.set_site_viewers(run_id, "twitcasting", None);
+            if ended {
+                self.update_source(run_id, "twitcasting", "wait", "配信が終了しました。次の配信を待っています");
+            } else {
+                self.update_source(run_id, "twitcasting", "wait", "接続が切れました。再接続しています");
+            }
+            if !self.sleep_while_current(run_id, Duration::from_secs(if ended { 30 } else { 3 })).await {
                 return;
             }
         }
@@ -1858,6 +2025,7 @@ impl CommentEngine {
             "youtube" => "youtube",
             "twitch" => "twitch",
             "niconico" => "niconico",
+            "twitcasting" => "twitcasting",
             "bbs" => "bbs",
             _ => return Err("このコメントは読み上げ直せません".into()),
         };
@@ -3225,6 +3393,13 @@ pub fn comments_test_list(engine: Engine, text: String, name: String) {
 #[tauri::command]
 pub async fn comments_check_youtube(target: String) -> youtube::CheckResult {
     youtube::check(&target).await
+}
+
+/// ツイキャスが配信中か確かめる(取得は開始しない)
+#[tauri::command]
+pub async fn comments_check_twitcasting(target: String) -> serde_json::Value {
+    let (ok, message) = twitcasting::check(&target).await;
+    serde_json::json!({ "ok": ok, "message": message })
 }
 
 /// ニコ生が放送中か確かめる(取得は開始しない)

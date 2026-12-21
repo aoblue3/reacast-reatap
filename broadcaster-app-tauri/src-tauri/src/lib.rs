@@ -1537,6 +1537,7 @@ pub fn run() {
             comments::comments_check_youtube,
             comments::comments_check_twitch,
             comments::comments_check_niconico,
+            comments::comments_check_twitcasting,
             comments::comments_list_threads,
             comments::comments_switch_thread,
             comments::comments_post,
